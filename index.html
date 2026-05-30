@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agnes Adventure – Skákačka se sýrem</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, #87ceeb 0%, #b8e6ff 50%, #98d8a8 100%);
+      font-family: "Comic Sans MS", "Segoe UI", sans-serif;
+      overflow: hidden;
+    }
+    h1 {
+      color: #5c3d6e;
+      text-shadow: 2px 2px 0 #fff;
+      margin-bottom: 8px;
+      font-size: clamp(1.2rem, 4vw, 2rem);
+    }
+    .hud {
+      display: flex;
+      gap: 24px;
+      margin-bottom: 8px;
+      font-size: 1.1rem;
+      font-weight: bold;
+      color: #4a3728;
+    }
+    .hud span { background: rgba(255,255,255,0.7); padding: 4px 12px; border-radius: 12px; }
+    #game {
+      display: block;
+      border: 4px solid #5c3d6e;
+      border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+      background: #87ceeb;
+      max-width: 100%;
+      height: auto;
+    }
+    .controls {
+      margin-top: 10px;
+      color: #4a3728;
+      font-size: 0.95rem;
+      text-align: center;
+      max-width: 800px;
+      padding: 0 12px;
+    }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
+    }
+    .overlay.hidden { display: none; }
+    .panel {
+      background: #fff9e6;
+      border: 4px solid #ff69b4;
+      border-radius: 20px;
+      padding: 32px 40px;
+      text-align: center;
+      max-width: 420px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.3);
+    }
+    .panel h2 { color: #5c3d6e; margin-bottom: 12px; font-size: 1.8rem; }
+    .panel p { color: #4a3728; margin-bottom: 16px; line-height: 1.5; }
+    .panel button {
+      font-family: inherit;
+      font-size: 1.2rem;
+      font-weight: bold;
+      padding: 12px 28px;
+      border: none;
+      border-radius: 16px;
+      background: linear-gradient(180deg, #ff9ecd, #ff69b4);
+      color: white;
+      cursor: pointer;
+      box-shadow: 0 4px 0 #c71585;
+    }
+    .panel button:hover { filter: brightness(1.05); }
+    .panel button:active { transform: translateY(2px); box-shadow: 0 2px 0 #c71585; }
+  </style>
+</head>
+<body>
+  <h1>🦕 Agnes Adventure</h1>
+  <div class="hud">
+    <span>🧀 Sýr: <span id="score">0</span> / <span id="total">0</span></span>
+    <span>❤️ Životy: <span id="lives">3</span></span>
+    <span>Úroveň: <span id="level">1</span></span>
+  </div>
+  <canvas id="game" width="800" height="450"></canvas>
+  <p class="controls">Šipky nebo A/D = běh · Mezerník nebo ↑ = skok · Sbírej všechny sýry a dojdi do cíle!</p>
+
+  <div id="startOverlay" class="overlay">
+    <div class="panel">
+      <h2>Ahoj, jsem Agnes! 🎀</h2>
+      <p>Jsem malý dinosaurus s růžovou mašlí. Pomoz mi doběhnout na konec levelu, přeskakovat překážky a nasbírat všechny sýry!</p>
+      <button id="startBtn">Hrát!</button>
+    </div>
+  </div>
+  <div id="winOverlay" class="overlay hidden">
+    <div class="panel">
+      <h2>Skvělá práce! 🎉</h2>
+      <p id="winText">Nasbírala jsi všechny sýry!</p>
+      <button id="nextBtn">Další úroveň</button>
+    </div>
+  </div>
+  <div id="loseOverlay" class="overlay hidden">
+    <div class="panel">
+      <h2>Aj aj! 😿</h2>
+      <p>Došly životy. Zkus to znovu – ty to zvládneš!</p>
+      <button id="retryBtn">Zkusit znovu</button>
+    </div>
+  </div>
+
+  <script>
+(function () {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+
+  const GRAVITY = 0.55;
+  const FRICTION = 0.82;
+  const MOVE_SPEED = 0.65;
+  const MAX_SPEED = 6;
+  const JUMP = -12.5;
+  const TILE = 40;
+
+  let keys = {};
+  let cameraX = 0;
+  let score = 0;
+  let lives = 3;
+  let levelIndex = 0;
+  let gameState = "menu"; // menu | play | win | lose
+  let particles = [];
+  let animFrame = 0;
+
+  const levels = [
+    {
+      length: 2400,
+      platforms: [
+        [0, H - TILE, 2400, TILE],
+        [320, H - TILE * 3, 120, TILE],
+        [520, H - TILE * 4, 100, TILE],
+        [720, H - TILE * 2.5, 80, TILE],
+        [900, H - TILE * 3, 140, TILE],
+        [1150, H - TILE * 2, 100, TILE],
+        [1400, H - TILE * 4, 120, TILE],
+        [1650, H - TILE * 2.5, 90, TILE],
+        [1850, H - TILE * 3.5, 110, TILE],
+        [2100, H - TILE * 2, 200, TILE],
+      ],
+      obstacles: [
+        { x: 480, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+        { x: 1050, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+        { x: 1280, y: H - TILE * 2, w: 50, h: 30, type: "spike" },
+        { x: 1750, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+      ],
+      cheeses: [
+        [200, H - TILE * 2], [360, H - TILE * 4], [560, H - TILE * 5],
+        [780, H - TILE * 3.5], [950, H - TILE * 4], [1200, H - TILE * 3],
+        [1500, H - TILE * 5], [1700, H - TILE * 3.5], [1950, H - TILE * 4.5],
+        [2200, H - TILE * 3],
+      ],
+      goal: { x: 2320, y: H - TILE * 3, w: 50, h: 80 },
+      spawn: { x: 80, y: H - TILE * 3 },
+    },
+    {
+      length: 2800,
+      platforms: [
+        [0, H - TILE, 2800, TILE],
+        [280, H - TILE * 2.5, 80, TILE],
+        [400, H - TILE * 4, 100, TILE],
+        [580, H - TILE * 3, 70, TILE],
+        [750, H - TILE * 5, 90, TILE],
+        [920, H - TILE * 2.5, 120, TILE],
+        [1100, H - TILE * 4, 80, TILE],
+        [1280, H - TILE * 2, 100, TILE],
+        [1450, H - TILE * 3.5, 90, TILE],
+        [1650, H - TILE * 5, 100, TILE],
+        [1850, H - TILE * 2.5, 110, TILE],
+        [2050, H - TILE * 4, 90, TILE],
+        [2250, H - TILE * 3, 120, TILE],
+        [2450, H - TILE * 2, 350, TILE],
+      ],
+      obstacles: [
+        { x: 650, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+        { x: 850, y: H - TILE * 2, w: 50, h: 30, type: "spike" },
+        { x: 1000, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+        { x: 1350, y: H - TILE * 2, w: 50, h: 30, type: "spike" },
+        { x: 1550, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+        { x: 1780, y: H - TILE * 2, w: 50, h: 30, type: "spike" },
+        { x: 1980, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+        { x: 2180, y: H - TILE * 2, w: 50, h: 30, type: "spike" },
+      ],
+      cheeses: [
+        [150, H - TILE * 2], [320, H - TILE * 3.5], [440, H - TILE * 5],
+        [620, H - TILE * 4], [800, H - TILE * 6], [980, H - TILE * 3.5],
+        [1150, H - TILE * 5], [1320, H - TILE * 3], [1520, H - TILE * 4.5],
+        [1720, H - TILE * 6], [1920, H - TILE * 3.5], [2120, H - TILE * 5],
+        [2350, H - TILE * 3], [2550, H - TILE * 3],
+      ],
+      goal: { x: 2680, y: H - TILE * 3, w: 50, h: 80 },
+      spawn: { x: 80, y: H - TILE * 3 },
+    },
+    {
+      length: 3200,
+      platforms: [
+        [0, H - TILE, 3200, TILE],
+        [200, H - TILE * 3, 60, TILE],
+        [320, H - TILE * 5, 70, TILE],
+        [450, H - TILE * 2.5, 80, TILE],
+        [600, H - TILE * 4, 90, TILE],
+        [780, H - TILE * 2, 70, TILE],
+        [920, H - TILE * 3.5, 100, TILE],
+        [1100, H - TILE * 5, 80, TILE],
+        [1280, H - TILE * 2.5, 90, TILE],
+        [1450, H - TILE * 4, 70, TILE],
+        [1600, H - TILE * 6, 80, TILE],
+        [1780, H - TILE * 3, 100, TILE],
+        [1960, H - TILE * 2, 80, TILE],
+        [2120, H - TILE * 4.5, 90, TILE],
+        [2300, H - TILE * 2.5, 100, TILE],
+        [2480, H - TILE * 5, 80, TILE],
+        [2650, H - TILE * 3, 120, TILE],
+        [2850, H - TILE * 2, 350, TILE],
+      ],
+      obstacles: [
+        { x: 380, y: H - TILE * 2, w: 50, h: 30, type: "spike" },
+        { x: 540, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+        { x: 720, y: H - TILE * 2, w: 50, h: 30, type: "spike" },
+        { x: 1020, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+        { x: 1180, y: H - TILE * 2, w: 50, h: 30, type: "spike" },
+        { x: 1380, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+        { x: 1680, y: H - TILE * 2, w: 50, h: 30, type: "spike" },
+        { x: 1880, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+        { x: 2080, y: H - TILE * 2, w: 50, h: 30, type: "spike" },
+        { x: 2280, y: H - TILE * 2, w: 40, h: 40, type: "block" },
+        { x: 2520, y: H - TILE * 2, w: 50, h: 30, type: "spike" },
+      ],
+      cheeses: [
+        [120, H - TILE * 2], [240, H - TILE * 4], [360, H - TILE * 6],
+        [500, H - TILE * 3.5], [660, H - TILE * 5], [820, H - TILE * 3],
+        [1000, H - TILE * 4.5], [1180, H - TILE * 6], [1360, H - TILE * 3.5],
+        [1540, H - TILE * 5], [1680, H - TILE * 7], [1860, H - TILE * 4],
+        [2040, H - TILE * 3], [2220, H - TILE * 5.5], [2400, H - TILE * 3.5],
+        [2580, H - TILE * 6], [2760, H - TILE * 3], [2980, H - TILE * 3],
+      ],
+      goal: { x: 3080, y: H - TILE * 3, w: 50, h: 80 },
+      spawn: { x: 80, y: H - TILE * 3 },
+    },
+  ];
+
+  let level = null;
+  let agnes = null;
+  let cheeses = [];
+  let clouds = [];
+
+  function initClouds() {
+    clouds = [];
+    for (let i = 0; i < 12; i++) {
+      clouds.push({
+        x: Math.random() * 3000,
+        y: 40 + Math.random() * 100,
+        s: 0.6 + Math.random() * 0.8,
+        speed: 0.15 + Math.random() * 0.2,
+      });
+    }
+  }
+
+  function loadLevel(idx) {
+    levelIndex = idx;
+    level = JSON.parse(JSON.stringify(levels[idx]));
+    level.platforms = levels[idx].platforms.map(p => [...p]);
+    level.obstacles = levels[idx].obstacles.map(o => ({ ...o }));
+    level.goal = { ...levels[idx].goal };
+    level.spawn = { ...levels[idx].spawn };
+
+    agnes = {
+      x: level.spawn.x,
+      y: level.spawn.y,
+      w: 32,
+      h: 36,
+      vx: 0,
+      vy: 0,
+      onGround: false,
+      facing: 1,
+      invuln: 0,
+      runAnim: 0,
+    };
+
+    cheeses = level.cheeses.map(([x, y]) => ({
+      x, y, w: 24, h: 20, collected: false, bob: Math.random() * Math.PI * 2,
+    }));
+
+    score = 0;
+    cameraX = 0;
+    particles = [];
+    updateHUD();
+    document.getElementById("level").textContent = idx + 1;
+    document.getElementById("total").textContent = cheeses.length;
+  }
+
+  function updateHUD() {
+    document.getElementById("score").textContent = score;
+    document.getElementById("lives").textContent = lives;
+    document.getElementById("total").textContent = cheeses.length;
+  }
+
+  function rectsOverlap(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x &&
+           a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  function spawnParticles(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      particles.push({
+        x, y,
+        vx: (Math.random() - 0.5) * 6,
+        vy: (Math.random() - 0.5) * 6 - 2,
+        life: 30 + Math.random() * 20,
+        color,
+        size: 4 + Math.random() * 4,
+      });
+    }
+  }
+
+  function respawn() {
+    agnes.x = level.spawn.x;
+    agnes.y = level.spawn.y;
+    agnes.vx = 0;
+    agnes.vy = 0;
+    agnes.invuln = 90;
+    cameraX = Math.max(0, agnes.x - W * 0.3);
+  }
+
+  function hurt() {
+    if (agnes.invuln > 0) return;
+    lives--;
+    updateHUD();
+    spawnParticles(agnes.x + agnes.w / 2, agnes.y + agnes.h / 2, "#ff6b6b", 12);
+    if (lives <= 0) {
+      gameState = "lose";
+      document.getElementById("loseOverlay").classList.remove("hidden");
+    } else {
+      respawn();
+    }
+  }
+
+  function update() {
+    if (gameState !== "play") return;
+    animFrame++;
+
+    clouds.forEach(c => {
+      c.x -= c.speed;
+      if (c.x < cameraX - 100) c.x = cameraX + W + 200;
+    });
+
+    const left = keys["ArrowLeft"] || keys["a"] || keys["A"];
+    const right = keys["ArrowRight"] || keys["d"] || keys["D"];
+    const jump = keys[" "] || keys["ArrowUp"] || keys["w"] || keys["W"];
+
+    if (left) { agnes.vx -= MOVE_SPEED; agnes.facing = -1; }
+    if (right) { agnes.vx += MOVE_SPEED; agnes.facing = 1; }
+
+    agnes.vx *= FRICTION;
+    agnes.vx = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, agnes.vx));
+
+    if (jump && agnes.onGround) {
+      agnes.vy = JUMP;
+      agnes.onGround = false;
+    }
+
+    agnes.vy += GRAVITY;
+    agnes.onGround = false;
+
+    agnes.x += agnes.vx;
+    agnes.y += agnes.vy;
+
+    if (Math.abs(agnes.vx) > 0.5 && agnes.onGround === false) {}
+    if (Math.abs(agnes.vx) > 0.3) agnes.runAnim += 0.25;
+
+    // Platform collision
+    for (const p of level.platforms) {
+      const [px, py, pw, ph] = p;
+      const plat = { x: px, y: py, w: pw, h: ph };
+      const player = { x: agnes.x, y: agnes.y, w: agnes.w, h: agnes.h };
+
+      if (!rectsOverlap(player, plat)) continue;
+
+      const overlapX = Math.min(agnes.x + agnes.w - px, px + pw - agnes.x);
+      const overlapY = Math.min(agnes.y + agnes.h - py, py + ph - agnes.y);
+
+      if (overlapX < overlapY) {
+        if (agnes.x + agnes.w / 2 < px + pw / 2) agnes.x = px - agnes.w;
+        else agnes.x = px + pw;
+        agnes.vx = 0;
+      } else {
+        if (agnes.y + agnes.h / 2 < py + ph / 2) {
+          agnes.y = py - agnes.h;
+          agnes.vy = 0;
+          agnes.onGround = true;
+        } else {
+          agnes.y = py + ph;
+          agnes.vy = 0;
+        }
+      }
+    }
+
+    // Obstacles
+    for (const obs of level.obstacles) {
+      if (rectsOverlap(agnes, obs)) hurt();
+    }
+
+    // Fall off map
+    if (agnes.y > H + 50) hurt();
+
+    // Cheeses
+    for (const ch of cheeses) {
+      if (ch.collected) continue;
+      ch.bob += 0.08;
+      const cy = ch.y + Math.sin(ch.bob) * 4;
+      const box = { x: ch.x, y: cy, w: ch.w, h: ch.h };
+      if (rectsOverlap(agnes, box)) {
+        ch.collected = true;
+        score++;
+        updateHUD();
+        spawnParticles(ch.x + ch.w / 2, cy + ch.h / 2, "#ffd93d", 8);
+      }
+    }
+
+    // Goal
+    const g = level.goal;
+    if (rectsOverlap(agnes, g)) {
+      const allCheese = cheeses.every(c => c.collected);
+      if (allCheese) {
+        gameState = "win";
+        const winText = document.getElementById("winText");
+        if (levelIndex >= levels.length - 1) {
+          winText.textContent = "Vyhrála jsi celou hru! Jsi super hrdinka! 🏆";
+          document.getElementById("nextBtn").textContent = "Hrát znovu od začátku";
+        } else {
+          winText.textContent = `Úroveň ${levelIndex + 1} hotová! Nasbírala jsi všech ${score} sýrů!`;
+          document.getElementById("nextBtn").textContent = "Další úroveň";
+        }
+        document.getElementById("winOverlay").classList.remove("hidden");
+      }
+    }
+
+    // Camera
+    const targetCam = agnes.x - W * 0.35;
+    cameraX += (targetCam - cameraX) * 0.1;
+    cameraX = Math.max(0, Math.min(cameraX, level.length - W));
+
+    if (agnes.invuln > 0) agnes.invuln--;
+
+    particles = particles.filter(p => {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.2;
+      p.life--;
+      return p.life > 0;
+    });
+  }
+
+  function drawBackground() {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, "#6ec6ff");
+    grad.addColorStop(0.55, "#a8e6ff");
+    grad.addColorStop(1, "#7ed957");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Hills
+    ctx.fillStyle = "#5cb85c";
+    for (let i = 0; i < 8; i++) {
+      const hx = ((i * 280 - cameraX * 0.3) % (W + 400)) - 100;
+      ctx.beginPath();
+      ctx.ellipse(hx + 120, H - 60, 140, 70, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#4caf50";
+    for (let i = 0; i < 6; i++) {
+      const hx = ((i * 350 - cameraX * 0.2 + 80) % (W + 500)) - 80;
+      ctx.beginPath();
+      ctx.ellipse(hx + 100, H - 40, 100, 50, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Clouds
+    clouds.forEach(c => {
+      const cx = c.x - cameraX * 0.5;
+      if (cx < -150 || cx > W + 150) return;
+      drawCloud(cx, c.y, c.s);
+    });
+  }
+
+  function drawCloud(x, y, s) {
+    ctx.fillStyle = "rgba(255,255,255,0.9)";
+    ctx.beginPath();
+    ctx.arc(x, y, 25 * s, 0, Math.PI * 2);
+    ctx.arc(x + 30 * s, y - 8 * s, 30 * s, 0, Math.PI * 2);
+    ctx.arc(x + 65 * s, y, 22 * s, 0, Math.PI * 2);
+    ctx.arc(x + 35 * s, y + 8 * s, 20 * s, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawPlatform(px, py, pw, ph) {
+    const x = px - cameraX;
+    if (x + pw < 0 || x > W) return;
+
+    // Grass top
+    ctx.fillStyle = "#5cb85c";
+    ctx.fillRect(x, py, pw, 8);
+    // Dirt
+    const dirtGrad = ctx.createLinearGradient(x, py + 8, x, py + ph);
+    dirtGrad.addColorStop(0, "#8B6914");
+    dirtGrad.addColorStop(1, "#6B4F10");
+    ctx.fillStyle = dirtGrad;
+    ctx.fillRect(x, py + 8, pw, ph - 8);
+
+    // Brick pattern on floating platforms
+    if (ph === TILE && py < H - TILE) {
+      ctx.strokeStyle = "rgba(0,0,0,0.15)";
+      ctx.lineWidth = 1;
+      for (let bx = x; bx < x + pw; bx += 20) {
+        for (let by = py + 8; by < py + ph; by += 12) {
+          ctx.strokeRect(bx, by, 20, 12);
+        }
+      }
+    }
+  }
+
+  function drawObstacle(obs) {
+    const x = obs.x - cameraX;
+    if (x + obs.w < 0 || x > W) return;
+
+    if (obs.type === "block") {
+      ctx.fillStyle = "#c0392b";
+      ctx.fillRect(x, obs.y, obs.w, obs.h);
+      ctx.fillStyle = "#e74c3c";
+      ctx.fillRect(x + 4, obs.y + 4, obs.w - 8, obs.h - 8);
+      ctx.fillStyle = "rgba(255,255,255,0.3)";
+      ctx.fillRect(x + 6, obs.y + 6, obs.w - 14, 6);
+    } else {
+      // Spike – friendly warning color
+      ctx.fillStyle = "#9b59b6";
+      ctx.beginPath();
+      ctx.moveTo(x, obs.y + obs.h);
+      ctx.lineTo(x + obs.w / 2, obs.y);
+      ctx.lineTo(x + obs.w, obs.y + obs.h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#f39c12";
+      ctx.font = "bold 14px sans-serif";
+      ctx.fillText("!", x + obs.w / 2 - 3, obs.y + obs.h - 4);
+    }
+  }
+
+  function drawCheese(ch) {
+    if (ch.collected) return;
+    const x = ch.x - cameraX;
+    const y = ch.y + Math.sin(ch.bob) * 4;
+    if (x + ch.w < 0 || x > W) return;
+
+    ctx.save();
+    ctx.translate(x + ch.w / 2, y + ch.h / 2);
+    ctx.fillStyle = "#ffd93d";
+    ctx.beginPath();
+    ctx.moveTo(-10, 6);
+    ctx.lineTo(-10, -4);
+    ctx.lineTo(0, -10);
+    ctx.lineTo(10, -4);
+    ctx.lineTo(10, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#f4c430";
+    ctx.beginPath();
+    ctx.arc(-4, 0, 2, 0, Math.PI * 2);
+    ctx.arc(3, 2, 2, 0, Math.PI * 2);
+    ctx.arc(5, -3, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawGoal(g) {
+    const x = g.x - cameraX;
+    if (x + g.w < 0 || x > W) return;
+
+    // Flag pole
+    ctx.fillStyle = "#5c3d6e";
+    ctx.fillRect(x + 20, g.y, 6, g.h);
+    const wave = Math.sin(animFrame * 0.1) * 5;
+    ctx.fillStyle = "#ff69b4";
+    ctx.beginPath();
+    ctx.moveTo(x + 26, g.y + 10);
+    ctx.lineTo(x + 26 + 35 + wave, g.y + 25);
+    ctx.lineTo(x + 26, g.y + 40);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 11px sans-serif";
+    ctx.fillText("CÍL", x + 2, g.y + g.h + 16);
+  }
+
+  function drawAgnes() {
+    const x = agnes.x - cameraX + agnes.w / 2;
+    const y = agnes.y + agnes.h;
+    const bounce = agnes.onGround ? Math.sin(agnes.runAnim) * 2 : 0;
+    const invulnFlash = agnes.invuln > 0 && Math.floor(agnes.invuln / 5) % 2 === 0;
+    const tailWag = Math.sin(agnes.runAnim) * 6;
+    const legOff = agnes.onGround ? Math.sin(agnes.runAnim) * 5 : 0;
+
+    const skin = "#6ecf7a";
+    const skinDark = "#4a9e58";
+    const belly = "#c8f5cc";
+
+    if (invulnFlash) ctx.globalAlpha = 0.5;
+
+    ctx.save();
+    ctx.translate(x, y - bounce);
+    if (agnes.facing < 0) ctx.scale(-1, 1);
+
+    // Tail
+    ctx.fillStyle = skin;
+    ctx.strokeStyle = skinDark;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-12, -16);
+    ctx.quadraticCurveTo(-30, -22 + tailWag, -38, -6 + tailWag * 0.5);
+    ctx.quadraticCurveTo(-32, 2, -18, -4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = belly;
+    ctx.beginPath();
+    ctx.arc(-28, -8 + tailWag * 0.3, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Body
+    ctx.fillStyle = skin;
+    ctx.strokeStyle = skinDark;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, -18, 17, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Belly
+    ctx.fillStyle = belly;
+    ctx.beginPath();
+    ctx.ellipse(2, -16, 10, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Back plates
+    ctx.fillStyle = "#8ee09a";
+    ctx.strokeStyle = skinDark;
+    ctx.lineWidth = 1.5;
+    [[-4, -30, 5, 7], [2, -33, 5, 8], [8, -30, 5, 7]].forEach(([px, py, pw, ph]) => {
+      ctx.beginPath();
+      ctx.moveTo(px, py + ph);
+      ctx.lineTo(px + pw / 2, py);
+      ctx.lineTo(px + pw, py + ph);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    });
+
+    // Tiny arms
+    ctx.fillStyle = skin;
+    ctx.strokeStyle = skinDark;
+    ctx.lineWidth = 2;
+    const armSwing = Math.sin(agnes.runAnim) * 4;
+    ctx.beginPath();
+    ctx.ellipse(-16, -20 + armSwing, 5, 7, 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(16, -20 - armSwing, 5, 7, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Head
+    ctx.fillStyle = skin;
+    ctx.beginPath();
+    ctx.ellipse(6, -38, 15, 14, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Snout
+    ctx.beginPath();
+    ctx.ellipse(14, -34, 9, 7, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = belly;
+    ctx.beginPath();
+    ctx.ellipse(15, -33, 5, 4, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pink bow
+    ctx.fillStyle = "#ff69b4";
+    ctx.beginPath();
+    ctx.ellipse(2, -50, 8, 5, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(12, -50, 8, 5, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ff1493";
+    ctx.beginPath();
+    ctx.arc(7, -50, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Eyes
+    ctx.fillStyle = "#333";
+    ctx.beginPath();
+    ctx.arc(2, -40, 3.5, 0, Math.PI * 2);
+    ctx.arc(11, -40, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(3, -41, 1.3, 0, Math.PI * 2);
+    ctx.arc(12, -41, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Smile
+    ctx.strokeStyle = skinDark;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(10, -30, 4, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+
+    // Feet
+    ctx.fillStyle = skinDark;
+    ctx.beginPath();
+    ctx.ellipse(-9 + legOff, -1, 7, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(9 - legOff, -1, 7, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = skin;
+    ctx.beginPath();
+    ctx.ellipse(-9 + legOff, -2, 5, 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(9 - legOff, -2, 5, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  function drawParticles() {
+    particles.forEach(p => {
+      ctx.globalAlpha = p.life / 50;
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - cameraX, p.y, p.size, p.size);
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  function drawHint() {
+    const remaining = cheeses.filter(c => !c.collected).length;
+    if (remaining === 0 && gameState === "play") {
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.font = "bold 16px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Všechny sýry! Běž k cíli! →", W / 2, 36);
+      ctx.textAlign = "left";
+    }
+  }
+
+  function draw() {
+    drawBackground();
+
+    level.platforms.forEach(p => drawPlatform(...p));
+    level.obstacles.forEach(drawObstacle);
+    cheeses.forEach(drawCheese);
+    drawGoal(level.goal);
+    drawAgnes();
+    drawParticles();
+    drawHint();
+  }
+
+  function loop() {
+    update();
+    if (gameState === "play") draw();
+    requestAnimationFrame(loop);
+  }
+
+  function startGame(fromLevel) {
+    lives = 3;
+    levelIndex = fromLevel || 0;
+    loadLevel(levelIndex);
+    gameState = "play";
+    document.getElementById("startOverlay").classList.add("hidden");
+    document.getElementById("winOverlay").classList.add("hidden");
+    document.getElementById("loseOverlay").classList.add("hidden");
+    updateHUD();
+    draw();
+  }
+
+  document.getElementById("startBtn").addEventListener("click", () => startGame(0));
+  document.getElementById("retryBtn").addEventListener("click", () => startGame(levelIndex));
+  document.getElementById("nextBtn").addEventListener("click", () => {
+    if (levelIndex >= levels.length - 1) startGame(0);
+    else startGame(levelIndex + 1);
+  });
+
+  window.addEventListener("keydown", e => {
+    keys[e.key] = true;
+    if ([" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault();
+  });
+  window.addEventListener("keyup", e => { keys[e.key] = false; });
+
+  initClouds();
+  loadLevel(0);
+  draw();
+  loop();
+})();
+  </script>
+</body>
+</html>
